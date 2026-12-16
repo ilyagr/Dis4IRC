@@ -9,6 +9,7 @@
 package io.zachbr.dis4irc.bridge
 
 import org.spongepowered.configurate.CommentedConfigurationNode
+import java.nio.file.Path
 import java.util.regex.Pattern
 
 val MATCH_ALL_INDIV = Regex(".")
@@ -55,8 +56,10 @@ data class IrcConfiguration (
     val sendDiscordEmbeds: Boolean,
     /** Lowercased IRC nicks whose join/part/quit/kick messages are not announced */
     val joinQuitIgnoreNicks: Set<String>,
-    /** Credentials for SASL PLAIN authentication, or null to not use SASL */
-    val sasl: IrcSaslConfiguration?
+    /** How to authenticate with SASL, or null if the config has no sasl block */
+    val sasl: IrcSaslConfiguration?,
+    /** TLS client certificate to present to the server, or null to not present one */
+    val clientCert: IrcClientCertConfiguration?
 ) {
     fun toLoggable(): String {
         return "IrcConfiguration(" +
@@ -76,18 +79,47 @@ data class IrcConfiguration (
                 "startupRawCommands=$startupRawCommands" +
                 "sendDiscordEmbeds=$sendDiscordEmbeds, " +
                 "joinQuitIgnoreNicks=$joinQuitIgnoreNicks, " +
-                "sasl=$sasl" +
+                "sasl=$sasl, " +
+                "clientCert=$clientCert" +
                 ")"
     }
 }
 
-data class IrcSaslConfiguration(
-    val account: String,
-    val password: String
+sealed interface IrcSaslConfiguration {
+    /** Name of the SASL mechanism, as the server lists it */
+    val mechanism: String
+
+    /** SASL PLAIN: log in with an account name and password */
+    data class Plain(
+        val account: String,
+        val password: String
+    ) : IrcSaslConfiguration {
+        override val mechanism get() = "PLAIN"
+
+        /** toString with no sensitive info, also used by IrcConfiguration's generated toString */
+        override fun toString(): String {
+            return "Plain(account='$account', password=${password.replace(MATCH_ALL_INDIV, "*")})"
+        }
+    }
+
+    /** SASL EXTERNAL: the server identifies the account by the TLS client certificate */
+    data object External : IrcSaslConfiguration {
+        override val mechanism get() = "EXTERNAL"
+    }
+}
+
+data class IrcClientCertConfiguration(
+    /** PEM file with the certificate, optionally followed by its chain */
+    val certFile: Path,
+    /** PEM file with the PKCS #8 private key; may be the same file as [certFile] */
+    val keyFile: Path,
+    /** Password for an encrypted private key, or null if the key is not encrypted */
+    val keyPassword: String?
 ) {
     /** toString with no sensitive info, also used by IrcConfiguration's generated toString */
     override fun toString(): String {
-        return "IrcSaslConfiguration(account='$account', password=${password.replace(MATCH_ALL_INDIV, "*")})"
+        return "IrcClientCertConfiguration(certFile=$certFile, keyFile=$keyFile, " +
+                "keyPassword=${keyPassword?.replace(MATCH_ALL_INDIV, "*")})"
     }
 }
 

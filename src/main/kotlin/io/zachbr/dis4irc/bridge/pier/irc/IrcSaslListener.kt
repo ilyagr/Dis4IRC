@@ -25,10 +25,10 @@ private const val RPL_SASLMECHS = 908
 
 /**
  * Logs the outcome of SASL authentication. The IRC library handles SASL itself and continues
- * without authenticating if it fails or if the server doesn't offer SASL PLAIN, so this is the
- * only place either shows up.
+ * without authenticating if it fails or if the server doesn't offer the configured mechanism, so
+ * this is the only place either shows up.
  */
-class IrcSaslListener(private val pier: IrcPier) {
+class IrcSaslListener(private val pier: IrcPier, private val mechanism: String) {
     private val logger = pier.logger
     /**
      * Whether the server sent any SASL reply on the current connection. Volatile because the IRC
@@ -62,7 +62,7 @@ class IrcSaslListener(private val pier: IrcPier) {
         // open until SASL is done. So if there was no SASL reply by now, SASL never started.
         if (!gotSaslReply) {
             logger.error("IRC SASL authentication never happened, so the bridge is not logged in. " +
-                    "The server may not offer SASL PLAIN.")
+                    "The server may not offer SASL $mechanism.")
         }
     }
 }

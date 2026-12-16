@@ -104,8 +104,21 @@ bridges {
             #     account=BridgeBotAccount
             #     password="hunter2"
             # }
+            # Or log in with SASL EXTERNAL (CertFP), using the TLS client certificate below instead of a password.
+            # The server finds the account from the certificate, so leave out account and password.
+            # sasl {
+            #     mechanism=EXTERNAL
+            # }
+            # Present a TLS client certificate to the server. Requires use-ssl=true.
+            # PEM files. The key must be an RSA or ECDSA key in PKCS #8 format (BEGIN PRIVATE KEY); Ed25519 keys don't work.
+            # client-key-file defaults to client-cert-file, for a file that holds both.
+            # Dis4IRC logs the certificate's SHA-512 fingerprint at startup, e.g. for NickServ CERT ADD.
+            # client-cert-file="bridgebot.crt"
+            # client-key-file="bridgebot.key"
+            # client-key-password="..." # only for an encrypted key
             # Log in to the server with a PASS command. Normally, you do either this or SASL,
             # but it's allowed to do both for the sake of less common server configs.
+            # Log in to the server with a PASS command. Normally, you do either this or SASL, but it's allowed to do both for the sake of less common server configs.
             # Will send password in plain text unless use-ssl=true.
             # password="hunter2"
 

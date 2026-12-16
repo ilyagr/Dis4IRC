@@ -12,6 +12,7 @@ import io.zachbr.dis4irc.bridge.*
 import io.zachbr.dis4irc.logger
 import org.spongepowered.configurate.CommentedConfigurationNode
 import org.spongepowered.configurate.ConfigurationNode
+import java.nio.file.Path
 import java.util.regex.Pattern
 
 /**
@@ -152,8 +153,12 @@ fun CommentedConfigurationNode.toBridgeConfiguration(): BridgeConfiguration {
     val ircHost = getStringNonNull("IRC hostname cannot be null in $bridgeName", "irc", "server")
     val ircPass = this.node("irc", "password").string // nullable
     val ircSaslNode = this.node("irc", "sasl")
+    val ircSaslMechanism = ircSaslNode.node("mechanism").string // nullable
     val ircSaslAccount = ircSaslNode.node("account").string // nullable
     val ircSaslPassword = ircSaslNode.node("password").string // nullable
+    val ircClientCertFile = this.node("irc", "client-cert-file").string // nullable
+    val ircClientKeyFile = this.node("irc", "client-key-file").string // nullable
+    val ircClientKeyPassword = this.node("irc", "client-key-password").string // nullable
     val ircPort = this.node("irc", "port").int
     val ircUseSsl = this.node("irc", "use-ssl").boolean
     val ircAllowBadSsl = this.node("irc", "allow-invalid-ssl-certs").boolean
@@ -256,22 +261,67 @@ fun CommentedConfigurationNode.toBridgeConfiguration(): BridgeConfiguration {
         validateStringNotEmpty(ircPass, "IRC pass cannot be left empty")
     }
 
+    var ircClientCert: IrcClientCertConfiguration? = null
+    if (ircClientCertFile != null) {
+        if (ircClientCertFile.isBlank() || ircClientKeyFile?.isBlank() == true) {
+            logger.error("IRC client-cert-file and client-key-file cannot be left empty for bridge: $bridgeName")
+            validated = false
+        } else if (!ircUseSsl) {
+            logger.error("IRC client-cert-file requires use-ssl=true for bridge: $bridgeName")
+            validated = false
+        } else {
+            // the key may be in the same file as the certificate
+            val keyFile = ircClientKeyFile ?: ircClientCertFile
+            ircClientCert = IrcClientCertConfiguration(Path.of(ircClientCertFile), Path.of(keyFile), ircClientKeyPassword)
+            val problem = checkClientCertificate(ircClientCert)
+            if (problem != null) {
+                logger.error("$problem for bridge: $bridgeName")
+                validated = false
+            }
+        }
+    } else if (ircClientKeyFile != null || ircClientKeyPassword != null) {
+        logger.error("IRC client-key-file and client-key-password require client-cert-file for bridge: $bridgeName")
+        validated = false
+    }
+
     // Any sasl setting turns SASL on, so that a misspelled key is an error rather than silently ignored
     var ircSasl: IrcSaslConfiguration? = null
     if (!ircSaslNode.empty()) {
-        if (ircSaslAccount == null || ircSaslPassword == null) {
-            logger.error("IRC sasl needs both account and password for bridge: $bridgeName")
-            validated = false
-        } else {
-            validateStringNotEmpty(ircSaslAccount, "IRC SASL account cannot be left empty")
-            validateStringNotEmpty(ircSaslPassword, "IRC SASL password cannot be left empty")
-            ircSasl = IrcSaslConfiguration(ircSaslAccount, ircSaslPassword)
+        when (ircSaslMechanism?.uppercase()) {
+            // A sasl block without a mechanism key means PLAIN, so it only needs account and password
+            null, "PLAIN" -> if (ircSaslAccount == null || ircSaslPassword == null) {
+                logger.error("IRC sasl needs both account and password for bridge: $bridgeName")
+                validated = false
+            } else {
+                validateStringNotEmpty(ircSaslAccount, "IRC SASL account cannot be left empty")
+                validateStringNotEmpty(ircSaslPassword, "IRC SASL password cannot be left empty")
+                ircSasl = IrcSaslConfiguration.Plain(ircSaslAccount, ircSaslPassword)
+            }
+            "EXTERNAL" -> {
+                // the server finds the account from the certificate, so any other setting is a mistake
+                val otherKeys = ircSaslNode.childrenMap().keys.map { it.toString() }.filter { it != "mechanism" }
+                if (otherKeys.isNotEmpty()) {
+                    logger.error("IRC sasl with mechanism EXTERNAL only takes the mechanism setting, " +
+                            "remove ${otherKeys.joinToString(", ")} for bridge: $bridgeName")
+                    validated = false
+                }
+                if (ircClientCertFile == null) {
+                    logger.error("IRC sasl mechanism EXTERNAL requires client-cert-file for bridge: $bridgeName")
+                    validated = false
+                }
+                ircSasl = IrcSaslConfiguration.External
+            }
+            else -> {
+                logger.error("IRC sasl mechanism must be PLAIN or EXTERNAL, not '$ircSaslMechanism' for bridge: $bridgeName")
+                validated = false
+            }
         }
     }
 
     // Without TLS, anyone on the network path can read the passwords
     if (!ircUseSsl && !ircAllowPasswordsWithoutSsl) {
-        if (ircSasl != null) {
+        // EXTERNAL sends no password, and its client certificate already requires use-ssl
+        if (ircSasl is IrcSaslConfiguration.Plain) {
             logger.error("IRC SASL would send the password unencrypted because use-ssl is false " +
                     "(set allow-passwords-without-ssl=true to allow this) for bridge: $bridgeName")
             validated = false
@@ -305,7 +355,7 @@ fun CommentedConfigurationNode.toBridgeConfiguration(): BridgeConfiguration {
     val discordConfig = DiscordConfiguration(discordApiKey, webhookMappings, discordActivityType, discordActivityDesc, discordActivityUrl, discordOnlineStatus, discordSuppressUrlPreviews)
     val ircConfig = IrcConfiguration(ircHost, ircPass, ircPort, ircUseSsl, ircAllowBadSsl, ircNickName, ircUserName,
         ircRealName, ircAntiPing, ircUseNickNameColor, ircNoPrefixPattern, ircAnnounceForwards, ircDiscordReplyContextLimit,
-        ircCommandsList, ircSendDiscordEmbeds, joinQuitIgnoreNicks, ircSasl)
+        ircCommandsList, ircSendDiscordEmbeds, joinQuitIgnoreNicks, ircSasl, ircClientCert)
 
     return BridgeConfiguration(
         bridgeName,

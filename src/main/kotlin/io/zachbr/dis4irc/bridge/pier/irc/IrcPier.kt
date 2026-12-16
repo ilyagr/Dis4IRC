@@ -10,12 +10,14 @@ package io.zachbr.dis4irc.bridge.pier.irc
 
 import io.netty.handler.ssl.util.InsecureTrustManagerFactory
 import io.zachbr.dis4irc.bridge.Bridge
+import io.zachbr.dis4irc.bridge.IrcSaslConfiguration
 import io.zachbr.dis4irc.bridge.message.BridgeMessage
 import io.zachbr.dis4irc.bridge.message.PlatformMessage
 import io.zachbr.dis4irc.bridge.pier.Pier
 import org.kitteh.irc.client.library.Client
 import org.kitteh.irc.client.library.Client.Builder.Server.SecurityType
 import org.kitteh.irc.client.library.element.Channel
+import org.kitteh.irc.client.library.feature.auth.SaslExternal
 import org.kitteh.irc.client.library.feature.auth.SaslPlain
 import org.slf4j.Logger
 import java.time.Instant
@@ -46,6 +48,14 @@ class IrcPier(private val bridge: Bridge) : Pier {
             builder.secureTrustManagerFactory(InsecureTrustManagerFactory.INSTANCE)
         }
 
+        bridge.config.irc.clientCert?.let { cert ->
+            logger.info("Using TLS client certificate ${cert.certFile} with SHA-512 fingerprint " +
+                    (certificateFingerprint(cert.certFile) ?: "unknown"))
+            builder.secureKeyCertChain(cert.certFile)
+                .secureKey(cert.keyFile)
+                .secureKeyPassword(cert.keyPassword)
+        }
+
         // build without connecting
         ircConn = builder.then().build()
         ircConn.client.exceptionListener.setConsumer { bridge.logger.warn("Exception from IRC API:", it)}
@@ -67,10 +77,19 @@ class IrcPier(private val bridge: Bridge) : Pier {
         referenceLengthLimit = bridge.config.irc.discordReplyContextLimit
 
         // SASL happens during connection registration, so it has to be set up before connecting
+        when (val sasl = bridge.config.irc.sasl) {
+            is IrcSaslConfiguration.Plain -> {
+                logger.info("Using SASL PLAIN authentication as ${sasl.account}")
+                ircConn.authManager.addProtocol(SaslPlain(ircConn, sasl.account, sasl.password))
+            }
+            IrcSaslConfiguration.External -> {
+                logger.info("Using SASL EXTERNAL authentication with the TLS client certificate")
+                ircConn.authManager.addProtocol(SaslExternal(ircConn))
+            }
+            null -> {}
+        }
         bridge.config.irc.sasl?.let { sasl ->
-            logger.info("Using SASL PLAIN authentication as ${sasl.account}")
-            ircConn.authManager.addProtocol(SaslPlain(ircConn, sasl.account, sasl.password))
-            ircConn.eventManager.registerEventListener(IrcSaslListener(this))
+            ircConn.eventManager.registerEventListener(IrcSaslListener(this, sasl.mechanism))
         }
 
         // connect
